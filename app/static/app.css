@@ -348,3 +348,79 @@ table.entries tr:last-child td { border-bottom: none; }
   .group-results { grid-template-columns: 1fr; }
   .add-row { flex-direction: column; }
 }
+
+/* ---------------- 整理层：条数统计 / 核对状态 / 冲突 ---------------- */
+.toast.warn { border-left-color: #f59e0b; }
+
+.count-strip {
+  display: flex; align-items: stretch; gap: 12px; flex-wrap: wrap;
+  margin: 4px 0 14px;
+}
+.count-tile {
+  border: 1px solid var(--line); border-radius: 10px; background: #f8fafc;
+  padding: 12px 16px; min-width: 150px;
+}
+.count-tile.count-raw { border-color: #b9d6ea; background: var(--primary-soft); }
+.count-tile.count-basis { border-color: #b7e0c6; background: var(--ok-soft); }
+.count-tile.count-basis.count-empty { border-color: var(--line-strong); background: #f8fafc; }
+.count-tile.count-detail { flex: 1; min-width: 260px; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.count-num { font-size: 30px; font-weight: 800; font-family: var(--mono); color: var(--primary-dark); line-height: 1.1; }
+.count-basis .count-num { color: var(--ok); }
+.count-cap { font-size: 14px; color: var(--ink-faint); font-weight: 600; }
+.count-label { font-size: 12.5px; color: var(--ink-soft); margin-top: 2px; }
+.count-arrow { align-self: center; font-size: 22px; color: var(--ink-faint); font-weight: 700; }
+.count-mini { font-size: 13px; color: var(--ink-soft); }
+.conflict-num { color: var(--warn); }
+
+.rec-status {
+  display: inline-block; padding: 2px 9px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; white-space: nowrap; border: 1px solid transparent;
+}
+.st-adopted { background: var(--ok-soft); color: var(--ok); border-color: #b7e0c6; }
+.st-duplicate { background: #eef2f7; color: #475569; border-color: var(--line); }
+.st-related { background: var(--primary-soft); color: var(--primary-dark); border-color: #b9d6ea; }
+.st-conflict { background: var(--warn-soft); color: var(--warn); border-color: #f0b4b4; }
+tr.row-conflict { background: #fff7f7; }
+tr.row-conflict td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+
+.conflict-panel {
+  border: 1px solid #f0b4b4; background: var(--warn-soft);
+  border-radius: 10px; padding: 12px 16px; margin-bottom: 14px;
+}
+.conflict-head { font-weight: 700; color: #8f1414; margin-bottom: 8px; font-size: 14px; }
+.conflict-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.conflict-item { font-size: 13.5px; color: #7f1d1d; }
+.conflict-msg { line-height: 1.6; }
+.conflict-refs { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: var(--ink-soft); font-size: 12.5px; }
+
+.basis-details {
+  border: 1px solid var(--line); border-radius: 10px; background: #fcfdfe;
+  padding: 10px 14px; margin-bottom: 4px;
+}
+.basis-details summary { cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--primary-dark); }
+.basis-seq {
+  display: inline-block; min-width: 26px; text-align: center;
+  background: var(--primary); color: #fff; border-radius: 6px;
+  font-size: 11.5px; font-family: var(--mono); padding: 1px 5px; margin-right: 6px;
+}
+
+.pause-box { margin-bottom: 14px; }
+.result-card.paused { border-left: 4px solid var(--warn); background: #fff8f8; }
+.result-card.direct { border-left-color: #0e7490; }
+.status-paused { background: var(--warn-soft); color: var(--warn); }
+.status-direct { background: #e0f2fe; color: #075985; }
+
+/* 逐项来源公式 */
+.formula-terms { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fterm {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  border-radius: 8px; padding: 3px 8px; font-size: 12.5px;
+  border: 1px solid var(--line); background: #fff; cursor: default;
+}
+.fterm-old { border-color: #b9d6ea; background: var(--primary-soft); }
+.fterm-entry { border-color: #b7e0c6; background: var(--ok-soft); }
+.fterm .fcoef { font-family: var(--mono); font-weight: 700; color: var(--primary-dark); }
+.fterm-entry .fcoef { color: var(--ok); }
+.fterm .flabel { color: var(--ink); font-weight: 600; }
+.fterm .famt { font-family: var(--mono); color: var(--ink-faint); font-size: 11.5px; }
+.f-total { font-family: var(--mono); font-weight: 800; color: var(--ok); font-size: 14px; margin-left: 2px; }

@@ -9,6 +9,17 @@
 3. 录入查回册次时，校验旧小计与实查数能否同时来自**同一套非负整数分馆册次**；
    不能则**退回本次录入**，收下后自动收缩补查名单并显示新算出的组小计。
 
+针对“旧档抄件一多，每次算年报都要处理大批重复小计”，工具在**导入时先做整理**：
+全部原档逐条保留、网页可查（显示**原档条数**），同时流式整理出一个**极大线性无关
+核算依据**——每条依据行本身就是一条实际采用的旧档原记录，**参算条数 ≤ 分馆数**
+（网页同时显示**参算条数**）；算小计、求最少补查名单、校验回填都只直接使用这份
+依据，计算内存不随同值抄件数增长（24000 条抄件的整理 + 分析实测见
+[`docs/交付说明.md`](docs/交付说明.md)）。导入时逐条核对，同名单异值、不同名单
+但有理关系矛盾、以及无非负整数解的冲突都会标出；格式与馆数合规但有冲突的旧档
+仍可载入查阅，标明冲突并**暂停旧档出小计、退回实查回填**；格式/馆数不合规的
+导入被拒时，现档原档与已收回填继续使用。换档成功时原档与依据一起替换、旧回填
+照常清空。推导式逐项标注它实际采用的旧档原记录或已收实查。
+
 ## 快速开始（Docker Compose，推荐）
 
 ```bash
@@ -35,8 +46,10 @@ python3 run.py                               # http://localhost:8000
 测试与冒烟：
 
 ```bash
-scripts/run_tests.sh          # 30 个 unittest：数学引擎 + Flask API 全流程 + 随机性质
-scripts/smoke_test.sh         # 对已运行的服务做 24 项关键操作断言
+scripts/run_tests.sh          # 48 个 unittest：数学引擎 + 整理层 + Flask API 全流程 + 随机性质
+scripts/smoke_test.sh         # 对已运行的服务做 52 项关键操作断言（含抄件压缩/冲突/保态）
+python3 scripts/stress_duplicates.py 4000   # 24000 条抄件压测：依据恒为 5 条、结果正确
+node scripts/ui_jsdom_smoke.mjs             # 可选：jsdom 前端渲染/交互 21 项（需先 npm i jsdom）
 ```
 
 交付核对与实测记录见 [`docs/交付说明.md`](docs/交付说明.md)。
@@ -45,7 +58,13 @@ scripts/smoke_test.sh         # 对已运行的服务做 24 项关键操作断�
 
 1. **导入旧档 CSV**：上传或粘贴。长表三列 `记录编号,旧小计册次,所含分馆`，
    分馆用 `; ； 、 | , ， / + &` 或换行分隔；兼容 UTF-8/GBK 与分馆宽表（1/0、√/×）。
-   可下载模板与样例。导入会替换旧档并清空旧录入。
+   可下载模板与样例。导入会**全量保留原档**并整理出 ≤ 馆数 条参算依据，
+   网页第 1 步顶部显示「原档条数 / 参算条数」，每条原记录标注
+   `采用为依据 / 同值抄件 / 相关·核对一致 / 冲突`，并列出核算依据表（逐条指向实际原记录）。
+   导入成功（含合规但有冲突的档）会替换原档与依据并清空旧录入；
+   解析失败或超 14 馆的导入被拒（400），现档与已收回填不动。
+   冲突档返回 200 并在页面标明冲突、暂停旧档小计、把组卡转为“待实查”，
+   组名单馆次全部录齐后给出“实查直算”合计。
 2. **填写新年报各组名单**：新建组、勾选分馆、补充名单外馆名、改名、删除；
    全表分馆数硬上限 14。
 3. **勾选能查账的分馆**：只有勾选馆可录入原账册次；支持全选/全不选。
@@ -60,12 +79,12 @@ scripts/smoke_test.sh         # 对已运行的服务做 24 项关键操作断�
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/health` | 健康检查 |
-| GET | `/api/state` | 全量状态 + 分析结果 |
+| GET | `/api/state` | 全量状态 + 分析结果（含 `raw_record_count` 原档条数、`basis_count`/`participating_count` 参算条数、`organization.basis` 依据表、`archive.status`/`conflicts` 冲突报告、`analysis.subtotals_paused`） |
 | POST | `/api/reset` | 清空 |
-| POST | `/api/sample` | 载入补查样例（8 馆/6 旧小计/8 新组/4 勾选） |
+| POST | `/api/sample` | 载入补查样例（8 馆/6 旧小计/整理出 5 条依据/8 新组/4 勾选） |
 | GET | `/api/template.csv` | 下载 CSV 模板 |
 | GET | `/api/sample.csv` | 下载样例 CSV |
-| POST | `/api/import` | multipart `csv` 文件，或 JSON `{"csv_text": "..."}` |
+| POST | `/api/import` | multipart `csv` 文件，或 JSON `{"csv_text": "..."}`；解析/馆数不合规 → 400 且现态不变；合规但有冲突 → 200 + `archive_status:"conflict"` |
 | POST | `/api/groups` | 新建组 `{name, branches[]}` |
 | PUT | `/api/groups/<id>` | 修改组 |
 | DELETE | `/api/groups/<id>` | 删除组 |
@@ -73,10 +92,27 @@ scripts/smoke_test.sh         # 对已运行的服务做 24 项关键操作断�
 | POST | `/api/entries` | 录入 `{branch, value}`；冲突 → 409 |
 | DELETE | `/api/entries/<branch>` | 撤销录入 |
 
-## 数学口径（实现见 `app/solver.py`）
+状态中每条 `old_records[]` 带 `status`（`adopted/duplicate/related/conflict`）、
+`conflict_codes` 与 `conflict`；每个可算组的 `terms[]` 逐项带
+`source_type`（`old_record` 时 `record_id` 指向依据所用原档；`checked_entry` 时
+`entry_branch` 指向已收实查）。
 
-设分馆册次向量 `x ∈ ℤ≥0ⁿ`（n≤14）。旧档第 j 条为 `r_j·x = b_j`（r_j 为 0/1 向量），
-录入 k 馆册次等价于加单位等式 `e_k·x = v`；新组 g 小计为 `q_g·x`。
+## 数学口径（整理见 `app/organize.py`，求解见 `app/solver.py`）
+
+**整理层（抗抄件洪峰）**：导入时把每条原记录建成 0/1 系数向量，流式维护一个
+极大线性无关组——候选向量与现有依据做精确 Fraction 组合判定，无关则该原记录
+成为一条 `BasisRow`（带 `record_id` 溯源），相关则用基关系预测右端并核对。
+同一名单向量用 `tuple` 键 O(1) 去重。因此依据旧小计行数 m = 秩 ≤ n ≤ 14，
+整理态计算结构（基、向量键、按签名聚合的冲突）只随馆数/不同名单数（≤2ⁿ）
+增长，不随同值抄件数增长；全部原档仍作为 `old_records` 全量返回。
+导入终检对依据跑有理相容 + 非负整数可行性，冲突分三类汇总：
+`duplicate_value_mismatch`（同名单异值）、`relation_mismatch`（不同名单违反
+线性关系）、`nonnegative_integer_conflict`（有理相容但无 x∈ℤ≥0ⁿ）。
+
+设分馆册次向量 `x ∈ ℤ≥0ⁿ`（n≤14）。整理依据第 j 条为 `r_j·x = b_j`（r_j 为 0/1 向量，
+且每条都对应一条实际采用的旧档原记录），录入 k 馆册次等价于加单位等式 `e_k·x = v`；
+新组 g 小计为 `q_g·x`。算小计、最少补查、回填校验统一使用「整理依据 + 已录单位等式」，
+不再遍历全部抄件。
 
 - **可算判定**：`q_g` 在等式系数行的有理张成空间中（精确 Fraction 高斯消元），
   并取回一组有理系数 `c`，页面展示 `Σ c_j·b_j` 的加减/有理数倍数式。
@@ -93,13 +129,15 @@ scripts/smoke_test.sh         # 对已运行的服务做 24 项关键操作断�
 ```
 app/
   server.py          Flask 路由与应用工厂
-  store.py           线程安全状态、业务动作、分析编排、见证缓存
-  csvio.py           CSV 解析（长表/宽表、编码、表头别名）与模板
-  solver.py          有理线性代数、整数可行性、最少补查子集
+  store.py            线程安全状态、业务动作、分析编排、见证缓存
+  organize.py         旧档整理层：流式极大无关组依据、逐条核对、冲突聚合（≤n 条）
+  csvio.py            CSV 解析（长表/宽表、编码、表头别名）与模板
+  solver.py           有理线性代数、整数可行性、最少补查子集
   templates/index.html   单页工作台
   static/app.css、app.js 原生前端（无构建步骤、无外部 CDN）
-tests/               unittest：solver 数学测试 + Flask API 全流程（28 项）
-scripts/             run_tests.sh、smoke_test.sh/.py（在线 24 项断言）
+tests/               unittest：solver 数学 + organize 整理 + Flask API 全流程 + 随机性质（48 项）
+scripts/             run_tests.sh、smoke_test.sh/.py（在线 52 项断言）、
+                     stress_duplicates.py（抄件洪峰压测）、ui_jsdom_smoke.mjs（可选前端冒烟）
 samples/             补查样例 CSV 与操作说明
 docs/                交付说明
 Dockerfile、docker-compose.yml、requirements.txt
@@ -108,6 +146,10 @@ run.py               容器/本地入口
 
 ## 说明与边界
 
+- 冲突档采用「载入查阅 + 标明冲突 + 暂停旧档出小计 + 退回实查」策略：整理依据取按出现
+  顺序的极大无关代表行，冲突明细按矛盾签名聚合（洪峰同值抄件只增长计数不增长冲突条数）；
+  冲突未消除前，组卡不输出由旧小计推得的数值，组名单馆次全部有已收实查时给出实查合计。
+  核对出冲突后建议修正 CSV 重新导入（换档会清空旧回填，需重新录入）。
 - 工具面向单馆单机/内网演示与核对，状态为进程内存态、单进程运行；未做登录鉴权。
 - 馆名以 CSV/名单中的文本为准，去重与排序按首次出现；总数超过 14 会被拒绝。
 - 前端为原生 JS，无需 npm 构建；页面不依赖任何外部 CDN，离线可用。

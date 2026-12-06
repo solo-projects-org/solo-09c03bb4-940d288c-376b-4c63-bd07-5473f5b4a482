@@ -121,8 +121,123 @@ def main():
         except urllib.error.HTTPError as e:
             check(f"下载 {path}", False, e.code)
 
+    compaction_checks()
+
     print(f"\n[smoke] PASS={PASS} FAIL={FAIL}")
     return 1 if FAIL else 0
+
+
+def compaction_checks():
+    """整理层新契约：原档/参算条数、抄件压缩、冲突载入暂停、拒入保态、换档清空。"""
+    print("\n[smoke] -- 旧档整理（抄件压缩 / 冲突 / 原子换档） --")
+
+    # 1) 样例：原档 6 条、参算依据 5 条（≤ 8 馆），OLD-06 为一致相关记录
+    call("POST", "/api/reset", {})
+    status, payload = call("POST", "/api/sample", {})
+    check("整理：载入样例 200", status == 200, (status, payload))
+    st = payload.get("state", {})
+    check("整理：原档条数=6", st.get("raw_record_count") == 6, st.get("raw_record_count"))
+    check("整理：参算条数=5", st.get("basis_count") == 5, st.get("basis_count"))
+    check("整理：participating_count=5", st.get("participating_count") == 5,
+          st.get("participating_count"))
+    check("整理：参算条数 ≤ 分馆数(8)", st.get("basis_count", 99) <= st.get("branch_count", 0),
+          (st.get("basis_count"), st.get("branch_count")))
+    basis_labels = [b.get("label") for b in st.get("basis", [])]
+    check("整理：依据指向 OLD-01..OLD-05 实际原记录",
+          basis_labels == ["OLD-01", "OLD-02", "OLD-03", "OLD-04", "OLD-05"], basis_labels)
+    old6 = [r for r in st.get("old_records", []) if r.get("label") == "OLD-06"]
+    check("整理：OLD-06 标为 related（不同名单一致相关）",
+          bool(old6) and old6[0].get("status") == "related", old6)
+
+    # 2) 大批同值抄件：1800 条原档 → 仍只 5 条依据，原档全量保留
+    uniq = [
+        (580, "东区分馆;西区分馆"), (590, "南区分馆;北区分馆"),
+        (800, "中心分馆;少儿馆"), (390, "开发区馆;城郊馆"),
+        (1230, "东区分馆;南区分馆;中心分馆"), (740, "西区分馆;北区分馆;少儿馆"),
+    ]
+    lines = ["记录编号,旧小计册次,所含分馆"]
+    for k in range(300):
+        for i, (v, br) in enumerate(uniq):
+            lines.append(f"CP-{k:04d}-{i + 1},{v},{br}")
+    status, payload = call("POST", "/api/import", {"csv_text": "\n".join(lines)})
+    check("抄件洪峰：导入 200", status == 200, (status, payload.get("error")))
+    st = payload.get("state", {})
+    check("抄件洪峰：原档条数=1800 全保留", st.get("raw_record_count") == 1800
+          and len(st.get("old_records", [])) == 1800, st.get("raw_record_count"))
+    check("抄件洪峰：参算依据仍=5", st.get("basis_count") == 5, st.get("basis_count"))
+    check("抄件洪峰：重复计数=1794",
+          (st.get("organization", {}).get("counts", {}) or {}).get("duplicate") == 1794,
+          st.get("organization", {}).get("counts"))
+
+    # 3) 合规但冲突的旧档：200 载入、标明冲突、暂停出小计
+    conflict_csv = (
+        "记录编号,旧小计册次,所含分馆\n"
+        "X1,100,甲馆;乙馆\nX2,200,甲馆;乙馆\nX3,100,甲馆;乙馆\n"
+    )
+    status, payload = call("POST", "/api/import", {"csv_text": conflict_csv})
+    check("冲突档：仍返回 200 载入", status == 200, (status, payload))
+    st = payload.get("state", {})
+    check("冲突档：archive_status=conflict", st.get("archive_status") == "conflict",
+          st.get("archive_status"))
+    check("冲突档：subtotals_paused=true", st.get("analysis", {}).get("subtotals_paused") is True,
+          st.get("analysis", {}).get("subtotals_paused"))
+    codes = {c.get("code") for c in st.get("conflicts", [])}
+    check("冲突档：识别同名单异值冲突", "duplicate_value_mismatch" in codes, codes)
+    x2 = [r for r in st.get("old_records", []) if r.get("label") == "X2"]
+    check("冲突档：冲突原记录带标记", bool(x2) and x2[0].get("conflict") is True, x2)
+    status, payload = call("POST", "/api/groups",
+                          {"name": "甲乙冲突组", "branches": ["甲馆", "乙馆"]})
+    check("冲突档：建组 200", status == 200, (status, payload))
+    st = payload.get("state", {})
+    g = [x for x in st.get("groups", []) if x.get("name") == "甲乙冲突组"]
+    check("冲突档：新组处于 conflict_paused 且无小计",
+          bool(g) and g[0].get("paused") is True and g[0].get("mode") == "conflict_paused"
+          and g[0].get("value") is None, g)
+
+    # 4) 导入被拒：原档与已收回填继续使用
+    call("POST", "/api/reset", {})
+    call("POST", "/api/sample", {})
+    status, _ = call("POST", "/api/entries", {"branch": "东区分馆", "value": 320})
+    check("保态：先收下 东区分馆=320", status == 200, status)
+    bad_csv = "记录编号,旧小计册次,所含分馆\nX,不是数字,甲馆\n"
+    status, rej = call("POST", "/api/import", {"csv_text": bad_csv})
+    check("保态：坏格式导入 400 csv_parse",
+          status == 400 and rej.get("code") == "csv_parse", (status, rej))
+    status, state = call("GET", "/api/state")
+    st = state.get("state", {})
+    check("保态：被拒后样例 6 条原档仍在", len(st.get("old_records", [])) == 6,
+          len(st.get("old_records", [])))
+    check("保态：被拒后已收回填仍在",
+          [e.get("branch") for e in st.get("entries", [])] == ["东区分馆"]
+          and st["entries"][0].get("value") == 320, st.get("entries"))
+    big_csv = "编号,小计,分馆\nBIG,1000," + "、".join(f"馆{i:02d}" for i in range(15)) + "\n"
+    status, rej = call("POST", "/api/import", {"csv_text": big_csv})
+    check("保态：超 14 馆导入 400 capacity",
+          status == 400 and rej.get("code") == "capacity", (status, rej))
+    status, state = call("GET", "/api/state")
+    st = state.get("state", {})
+    check("保态：容量拒绝后原档与回填仍在",
+          len(st.get("old_records", [])) == 6 and len(st.get("entries", [])) == 1,
+          (len(st.get("old_records", [])), st.get("entries")))
+
+    # 5) 换档成功：原档与依据一起换，旧回填清空（冲突档也算成功载入）
+    status, payload = call("POST", "/api/import", {"csv_text": conflict_csv})
+    check("换档：冲突档载入 200", status == 200, (status, payload))
+    st = payload.get("state", {})
+    check("换档：旧回填已清空", st.get("entries") == [], st.get("entries"))
+    check("换档：依据随原档一起换成 1 条(X1)",
+          st.get("basis_count") == 1 and st.get("basis", [{}])[0].get("label") == "X1",
+          st.get("basis"))
+
+    # 6) 不同名单矛盾（关系型）也能识别
+    rel_csv = (
+        "记录编号,旧小计册次,所含分馆\n"
+        "B1,10,甲馆;乙馆\nB2,20,丙馆;丁馆\nB3,99,甲馆;乙馆;丙馆;丁馆\n"
+    )
+    status, payload = call("POST", "/api/import", {"csv_text": rel_csv})
+    codes = {c.get("code") for c in payload.get("state", {}).get("conflicts", [])}
+    check("矛盾识别：不同名单关系矛盾", status == 200 and "relation_mismatch" in codes,
+          (status, codes))
 
 
 if __name__ == "__main__":

@@ -41,7 +41,7 @@ def create_app(store: Optional[Store] = None) -> Flask:
 
     @app.get("/api/health")
     def health():
-        return jsonify({"ok": True, "service": "library-annual-report", "version": "1.0.0"})
+        return jsonify({"ok": True, "service": "library-annual-report", "version": "1.1.0"})
 
     @app.get("/favicon.ico")
     def favicon():
@@ -109,7 +109,14 @@ def create_app(store: Optional[Store] = None) -> Flask:
             return fail(f"CSV 解析失败：{e}", status=400, code="csv_parse")
         except StateError as e:
             return fail(str(e), status=400, code="capacity")
-        return ok({"state": state, "message": f"CSV 导入成功：{state['import_note']}"})
+        if state.get("archive_status") == "conflict":
+            message = (
+                f"CSV 已载入查阅，但核对出 {len(state.get('conflicts', []))} 类冲突；"
+                "已标注冲突并暂停旧档小计，请按实查回填。"
+            )
+        else:
+            message = f"CSV 整理导入成功：{state['import_note']}"
+        return ok({"state": state, "message": message})
 
     # ------------------------------------------------------------- 分组
     @app.post("/api/groups")

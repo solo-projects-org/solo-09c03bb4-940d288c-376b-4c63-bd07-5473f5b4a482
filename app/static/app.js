@@ -23,7 +23,7 @@
     el.className = "toast " + (type || "");
     el.textContent = message;
     stack.appendChild(el);
-    const ttl = type === "err" ? 11000 : 4200;
+    const ttl = type === "err" ? 11000 : (type === "warn" ? 9000 : 4200);
     setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .3s"; setTimeout(() => el.remove(), 320); }, ttl);
   }
 
@@ -78,6 +78,7 @@
     renderHeader();
     renderBanner();
     renderRecords();
+    renderArchiveNotice();
     renderGroups();
     renderNewGroupPicker();
     renderCheckable();
@@ -116,22 +117,126 @@
     area.innerHTML = html.join("");
   }
 
+  const RECORD_STATUS_META = {
+    adopted: { text: "采用为依据", cls: "st-adopted" },
+    duplicate: { text: "同值抄件", cls: "st-duplicate" },
+    related: { text: "相关·核对一致", cls: "st-related" },
+    conflict: { text: "冲突", cls: "st-conflict" },
+  };
+
+  function statusBadge(r) {
+    if (r.conflict && r.conflict_codes && r.conflict_codes.length) {
+      const titles = r.conflict_codes.map((c) => ({
+        duplicate_value_mismatch: "同名单小计不一致",
+        relation_mismatch: "不同名单有理关系矛盾",
+        nonnegative_integer_conflict: "无非负整数分馆册次解",
+      }[c] || c)).join("；");
+      return `<span class="rec-status st-conflict" title="${esc(titles)}">⚠ 冲突</span>`;
+    }
+    const meta = RECORD_STATUS_META[r.status] || RECORD_STATUS_META.duplicate;
+    return `<span class="rec-status ${meta.cls}" title="导入整理核对结论">${meta.text}</span>`;
+  }
+
+  function renderConflicts() {
+    const conflicts = state.conflicts || [];
+    if (!conflicts.length) return "";
+    const items = conflicts.map((c) => `
+      <li class="conflict-item">
+        <div class="conflict-msg">⚠️ ${esc(c.message)}</div>
+        <div class="conflict-refs">
+          涉及原档（${c.record_count} 条${c.record_count > (c.record_ids || []).length ? "，下列为代表" : ""}）：
+          ${(c.record_labels || []).map((lab, i) => {
+            const rid = (c.record_ids || [])[i] || "";
+            return `<span class="chip chip-missing" title="原档记录 ${esc(rid)}">${esc(lab)}</span>`;
+          }).join("")}
+        </div>
+      </li>`).join("");
+    return `<div class="conflict-panel" id="conflict-panel">
+      <div class="conflict-head">发现 ${conflicts.length} 类旧档冲突 · 已全部载入查阅 · 旧档小计暂停出算</div>
+      <ul class="conflict-list">${items}</ul>
+    </div>`;
+  }
+
+  function renderCountStrip() {
+    const raw = state.raw_record_count ?? state.old_records.length;
+    const basis = state.basis_count ?? (state.basis || []).length;
+    const n = state.branch_count || 0;
+    const org = state.organization || {};
+    const counts = org.counts || {};
+    return `<div class="count-strip">
+      <div class="count-tile count-raw">
+        <div class="count-num">${raw.toLocaleString("zh-CN")}</div>
+        <div class="count-label">原档条数（全部抄件可查）</div>
+      </div>
+      <div class="count-arrow">→ 整理 →</div>
+      <div class="count-tile count-basis ${basis === 0 ? "count-empty" : ""}">
+        <div class="count-num">${basis.toLocaleString("zh-CN")}<span class="count-cap">/ ≤${n || state.max_branches}</span></div>
+        <div class="count-label">参算条数（核算依据，每条指向实际原记录）</div>
+      </div>
+      <div class="count-tile count-detail">
+        <div class="count-mini"><b>${counts.adopted ?? basis}</b> 条采用依据 ·
+          <b>${counts.duplicate || 0}</b> 条同值抄件 ·
+          <b>${counts.related || 0}</b> 条相关一致${counts.conflict_records ? ` · <b class="conflict-num">${counts.conflict_records}</b> 条涉冲突` : ""}</div>
+        <div class="count-label">整理计算结构只保留至多 ${n || state.max_branches} 条独立依据行，不随抄件数增长</div>
+      </div>
+    </div>`;
+  }
+
+  function renderBasisList() {
+    const basis = state.basis || (state.organization && state.organization.basis) || [];
+    if (!basis.length) return "";
+    const rows = basis.map((b) => `
+      <tr>
+        <td style="white-space:nowrap"><span class="basis-seq">#${b.seq + 1}</span>
+          <b>${esc(b.label)}</b><br><span style="color:var(--ink-faint);font-size:12px">${esc(b.record_id)}</span></td>
+        <td class="volume-cell">${b.volume.toLocaleString("zh-CN")}</td>
+        <td><div class="group-roster" style="margin:0">${b.branches.map((x) => `<span class="chip chip-old">${esc(x)}</span>`).join("")}</div></td>
+      </tr>`).join("");
+    return `<details class="basis-details" open>
+      <summary>核算依据（参算 ${basis.length} 条 = 极大线性无关组，逐条对应下表中“采用为依据”的原记录；算小计/补查名单/回填校验均只使用这些等式）</summary>
+      <div class="records-table-wrap" style="margin-top:8px"><table class="data">
+        <thead><tr><th>采用的原记录</th><th style="text-align:right">旧小计册次</th><th>分馆名单</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+    </details>`;
+  }
+
+  function renderArchiveNotice() {
+    const area = $("#analysis-notice");
+    if (!area) return;
+    const a = state.analysis || {};
+    if (a.subtotals_paused) {
+      area.innerHTML = `<div class="plan-box plan-block pause-box">
+        <p class="plan-title">⛔ 旧档冲突，暂停出小计，退回实查回填</p>
+        <p class="plan-desc">${esc(a.pause_message || "旧档核对存在冲突，已暂停由旧小计推导新组小计。")}</p>
+      </div>`;
+    } else {
+      area.innerHTML = "";
+    }
+  }
+
   function renderRecords() {
     const area = $("#records-area");
     if (!state.old_records.length) {
       area.innerHTML = `<div class="empty-note">尚未导入旧档。可点击右上角「载入补查样例」快速体验，或上传 CSV。</div>`;
       return;
     }
-    const rows = state.old_records.map((r) => `
-      <tr>
+    const rows = state.old_records.map((r) => {
+      const conflictCls = r.conflict ? " row-conflict" : "";
+      return `
+      <tr class="${conflictCls}">
         <td style="white-space:nowrap"><b>${esc(r.label)}</b><br><span style="color:var(--ink-faint);font-size:12px">${esc(r.id)}</span></td>
         <td class="volume-cell">${r.volume.toLocaleString("zh-CN")}</td>
         <td><div class="group-roster" style="margin:0">${r.branches.map((b) => `<span class="chip chip-old">${esc(b)}</span>`).join("")}</div></td>
-      </tr>`).join("");
-    area.innerHTML = `<div class="records-table-wrap"><table class="data">
-      <thead><tr><th>旧档编号</th><th style="text-align:right">旧小计册次</th><th>所含分馆（${state.old_records.length ? "" : ""}）</th></tr></thead>
+        <td style="white-space:nowrap">${statusBadge(r)}</td>
+      </tr>`;
+    }).join("");
+    area.innerHTML = `${renderCountStrip()}${renderConflicts()}${renderBasisList()}
+      <div class="records-table-wrap" style="margin-top:12px"><table class="data records-full">
+      <thead><tr><th>原档编号</th><th style="text-align:right">旧小计册次</th><th>所含分馆</th><th>导入核对</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
-      <p class="hint" style="margin:8px 2px 0">共 ${state.old_records.length} 条旧小计，涉及 ${state.branch_count} 个分馆（上限 ${state.max_branches}）。</p>`;
+      <p class="hint" style="margin:8px 2px 0">原档共 <b>${state.old_records.length.toLocaleString("zh-CN")}</b> 条（抄件全量保留、均可查阅）；
+      参算依据 <b>${state.basis_count ?? 0}</b> 条，涉及 ${state.branch_count} 个分馆（上限 ${state.max_branches}）。
+      可在上方“核算依据”中查看实际参与计算的原记录。</p>`;
   }
 
   function branchChips(names, cls) {
@@ -249,12 +354,33 @@
     area.innerHTML = html;
   }
 
+  function formulaTermsHtml(g) {
+    if (!g.terms || !g.terms.length) return "";
+    const parts = g.terms.map((t) => {
+      const num = t.coefficient_num || 0;
+      const den = t.coefficient_den || 1;
+      const sign = num < 0 ? "−" : "＋";
+      const absText = den === 1 ? String(Math.abs(num)) : `${Math.abs(num)}/${den}`;
+      const coef = absText === "1" ? "" : `${absText}×`;
+      const srcTitle = t.source_type === "checked_entry"
+        ? `逐项来源：已收实查「${t.entry_branch || t.label}」＝${t.amount} 册次`
+        : `逐项来源：实际采用的旧档原记录 ${t.record_id || ""}（编号 ${t.label}，旧小计 ${t.amount}）`;
+      const cls = t.source_type === "checked_entry" ? "fterm fterm-entry" : "fterm fterm-old";
+      const srcId = t.record_id || t.entry_branch || "";
+      return `<span class="${cls}" title="${esc(srcTitle)}" data-source-type="${esc(t.source_type || "")}" data-source-id="${esc(srcId)}">`
+        + `<span class="fcoef">${sign}${coef}</span><span class="flabel">${esc(t.label)}</span>`
+        + `<span class="famt">${Number(t.amount).toLocaleString("zh-CN")}</span></span>`;
+    });
+    return `<div class="formula-terms">${parts.join("")}<span class="f-total">＝ ${esc(g.value_fraction || String(g.value))}</span></div>`;
+  }
+
   function renderResults() {
     const summary = $("#result-summary");
     const a = state.analysis;
     const pct = a.total_group_count ? Math.round((a.computable_count / a.total_group_count) * 100) : 0;
+    const pausedPct = a.subtotals_paused;
     summary.innerHTML = `
-      <div><span class="big-num">${a.computable_count}</span><span class="sum-label"> / ${a.total_group_count} 组已能算出小计</span></div>
+      <div><span class="big-num">${a.computable_count}</span><span class="sum-label"> / ${a.total_group_count} 组${pausedPct ? "已有实查/可算结果" : "已能算出小计"}</span></div>
       <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
       <div class="sum-label">${pct}%</div>`;
 
@@ -265,14 +391,30 @@
     }
     area.innerHTML = state.groups.map((g) => {
       const roster = `<div class="result-roster">${g.branches.map((b) => `<span class="chip chip-group">${esc(b)}</span>`).join("")}</div>`;
-      if (g.computable && g.value !== null) {
-        return `<article class="result-card ready">
+      if (g.mode === "conflict_paused" || g.paused) {
+        const missing = (g.missing_branches || []).map((b) => `<span class="chip chip-missing">${esc(b)}</span>`).join("");
+        return `<article class="result-card paused">
           <div class="result-top">
             <div class="result-name">${esc(g.name)}</div>
-            <span class="status-tag status-ok">可算出</span>
+            <span class="status-tag status-paused">冲突暂停</span>
+          </div>
+          ${roster}
+          <p class="lack-reason">${esc(g.pause_reason || "旧档存在冲突，已暂停该组旧档推导。")}</p>
+          ${missing ? `<div class="plan-chips">待实查：${missing}</div>` : ""}
+          <p class="hint" style="margin:0">请到第 3 步勾选这些馆，并在第 5 步录入查回册次；名单馆次全部查回后，本卡将直接给出实查合计。</p>
+        </article>`;
+      }
+      if (g.computable && g.value !== null) {
+        const tag = g.mode === "direct_check"
+          ? `<span class="status-tag status-direct">实查直算</span>`
+          : `<span class="status-tag status-ok">可算出</span>`;
+        return `<article class="result-card ready ${g.mode === "direct_check" ? "direct" : ""}">
+          <div class="result-top">
+            <div class="result-name">${esc(g.name)}</div>${tag}
           </div>
           ${roster}
           <div class="result-value">${g.value.toLocaleString("zh-CN")}<span class="unit">册次</span></div>
+          ${formulaTermsHtml(g)}
           <div class="formula">${esc(g.formula_text)}</div>
         </article>`;
       }
@@ -281,6 +423,7 @@
           <div class="result-top"><div class="result-name">${esc(g.name)}</div>
           <span class="status-tag status-ok">可算出（分数）</span></div>${roster}
           <div class="result-value" style="font-size:20px">${esc(g.value_fraction)}<span class="unit">册次（有理数）</span></div>
+          ${formulaTermsHtml(g)}
           <div class="formula">${esc(g.formula_text)}</div></article>`;
       }
       return `<article class="result-card lack">
@@ -289,7 +432,7 @@
           <span class="status-tag status-lack">缺依据</span>
         </div>
         ${roster}
-        <p class="lack-reason">该组分馆名单的线性向量不在现有旧小计与已录册次的有理组合空间内，暂不能唯一算出小计。请按上方最少补查名单查回对应馆册次。</p>
+        <p class="lack-reason">该组分馆名单的线性向量不在现有整理依据与已录册次的有理组合空间内，暂不能唯一算出小计。请按上方最少补查名单查回对应馆册次。</p>
       </article>`;
     }).join("");
   }
@@ -343,7 +486,8 @@
     try {
       const payload = await api("/api/import", { method: "POST", body: fd });
       applyState(payload);
-      toast(payload.message || "CSV 导入成功", "ok");
+      const conflict = payload.state && payload.state.archive_status === "conflict";
+      toast(payload.message || "CSV 导入成功", conflict ? "warn" : "ok");
       $("#csv-file").value = "";
     } catch (e) {
       toast(e.message, "err");
@@ -504,8 +648,9 @@
     try {
       const payload = await api("/api/import", { method: "POST", body: { csv_text: text, filename: "粘贴CSV" } });
       applyState(payload);
+      const conflict = payload.state && payload.state.archive_status === "conflict";
+      toast(payload.message || "CSV 导入成功", conflict ? "warn" : "ok");
       $("#csv-paste").value = "";
-      toast(payload.message || "CSV 导入成功", "ok");
     } catch (e) { toast(e.message, "err"); }
   });
 

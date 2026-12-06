@@ -50,13 +50,13 @@
         <a class="btn btn-link" href="/api/template.csv" download>下载 CSV 模板</a>
       </div>
     </div>
-    <p class="hint">CSV 需含「旧小计册次」与「所含分馆」两列；分馆之间用 <code>;</code>、<code>；</code>、<code>、</code>、<code>|</code>、<code>+/</code> 或换行分隔。支持 UTF-8 / GBK 编码，也兼容分馆宽表（1/0、√/× 标记）。</p>
+    <p class="hint">CSV 需含「旧小计册次」与「所含分馆」两列；分馆之间用 <code>;</code>、<code>；</code>、<code>、</code>、<code>|</code>、<code>+/</code> 或换行分隔。支持 UTF-8 / GBK 编码，也兼容分馆宽表（1/0、√/× 标记）。导入后第 1 步顶部显示<b>「原档条数」</b>（全部抄件逐条保留可查）与<b>「参算条数」</b>（整理出的核算依据，至多等于分馆数）；导入时逐条核对，同名单异值、不同名单的关系矛盾都会标明。格式与馆数合规但有冲突的旧档也会载入，冲突逐条标明并暂停旧档出小计、转实查回填；导入被拒则现档与已收回填不变。</p>
     <div class="import-row">
       <label class="dropzone" id="dropzone" for="csv-file">
         <input type="file" id="csv-file" accept=".csv,text/csv" hidden>
         <span class="dz-icon">⇪</span>
         <span class="dz-text">点击选择 CSV，或将文件拖到此处</span>
-        <span class="dz-sub">导入后将替换当前旧档，并清空已录入册次</span>
+        <span class="dz-sub">换档成功后原档与核算依据一起替换，并清空已录入册次；导入被拒则现档与录入继续使用</span>
       </label>
       <div class="paste-box">
         <label for="csv-paste">或直接粘贴 CSV 文本：</label>
@@ -108,6 +108,8 @@
       <button class="btn btn-ghost btn-sm" id="btn-refresh" type="button">重新分析</button>
     </div>
 
+    <div id="analysis-notice"></div>
+
     <div id="plan-area" class="plan-area"></div>
 
     <div class="result-summary" id="result-summary"></div>
@@ -128,10 +130,11 @@
     <details>
       <summary>计算与校验方法说明（线性代数口径）</summary>
       <div class="method-body">
-        <p>设 14 个分馆的真实册次为非负整数 <code>x₁…xₙ</code>。每条旧小计是一组分馆册次之和：<code>rⱼ·x = bⱼ</code>；每录入一个查回数，就增加单位等式 <code>eₖ·x = v</code>。</p>
-        <p>新年报组 g 的小计为 <code>q_g·x</code>（q_g 为 0/1 向量）。当且仅当 <code>q_g</code> 落在已有等式系数行的<b>有理线性张成空间</b>时，该组可仅靠旧小计与已录馆册次，用加减或有理数倍数唯一算出；页面会给出系数式，例如 <code>OLD-01 − OLD-02 + (1/2)×查回·某馆</code>。</p>
+        <p><b>整理层（抗抄件洪峰）：</b>导入时逐条核对全部原档，并按分馆系数向量做流式极大线性无关组整理——每条参算依据本身就是一条实际采用的旧档原记录，依据条数 ≤ 分馆数（≤14）；同名单同值抄件 O(1) 去重，不同名单但满足有理关系的记录核对右端后记为一致相关。整理态计算结构只随馆数增长，不随同值抄件数增长；全部原档仍在第 1 步表格中逐条可查，并标注「采用 / 抄件 / 相关 / 冲突」。</p>
+        <p>设 14 个分馆的真实册次为非负整数 <code>x₁…xₙ</code>。每条参算旧小计是一组分馆册次之和：<code>rⱼ·x = bⱼ</code>；每录入一个查回数，就增加单位等式 <code>eₖ·x = v</code>。算小计、求最少补查名单、校验回填都只直接使用整理好的依据等式。</p>
+        <p>新年报组 g 的小计为 <code>q_g·x</code>（q_g 为 0/1 向量）。当且仅当 <code>q_g</code> 落在已有等式系数行的<b>有理线性张成空间</b>时，该组可仅靠依据旧小计与已录馆册次，用加减或有理数倍数唯一算出；页面推导式逐项标注来源——要么是实际采用的旧档原记录（编号），要么是已收下的实查馆次。</p>
         <p>补查最少名单：在勾选“能查账”且尚未录入的分馆中，按子集基数从小到大枚举（≤14 馆，最多 2¹⁴），用零空间签名 + 有理秩判定找到使全部新组可算的最小子集；同时给出不限勾选的理想方案作对照。</p>
-        <p>录入一致性：先做有理数高斯消元判定相容，再用带传播与分支枚举的精确约束求解判定是否存在 <code>x ∈ ℤ≥0ⁿ</code> 满足全部等式（含“三角形半值”这类有理相容但无整数解的情形）。任一不满足即退回本次录入。</p>
+        <p>导入核对与录入一致性：先做有理数高斯消元判定相容（含不同名单记录间的关系矛盾），再用带传播与分支枚举的精确约束求解判定是否存在 <code>x ∈ ℤ≥0ⁿ</code> 满足全部依据等式（含“三角形半值”这类有理相容但无整数解、以及强制负馆次的情形）。格式/馆数合规但有冲突的旧档仍可载入查阅：冲突逐条标明，旧档出小计暂停并退回实查回填；格式或馆数不合规的导入被拒时，现档与已收回填保持不变。</p>
       </div>
     </details>
   </section>
