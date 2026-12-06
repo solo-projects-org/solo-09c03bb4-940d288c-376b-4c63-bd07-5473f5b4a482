@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>市图书馆借阅年报重编工作台</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark">图</div>
+      <div>
+        <h1>市图书馆借阅年报重编工作台</h1>
+        <p>旧小计线性核对 · 新报组有理组合 · 最少补查名单 · 非负整数一致性校验（最多 14 馆）</p>
+      </div>
+    </div>
+    <div class="topbar-status">
+      <span id="health-dot" class="dot dot-ok" title="服务在线"></span>
+      <span id="branch-badge" class="badge">分馆 0 / 14</span>
+      <button class="btn btn-ghost" id="btn-reset-top" type="button">清空重置</button>
+    </div>
+  </div>
+</header>
+
+<div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+<main class="container">
+
+  <!-- 全局提示 -->
+  <section id="banner-area"></section>
+
+  <!-- 操作流程条 -->
+  <ol class="flowbar" aria-label="操作流程">
+    <li data-step="1"><b>1</b> 导入旧档 CSV</li>
+    <li data-step="2"><b>2</b> 填写新年报分组</li>
+    <li data-step="3"><b>3</b> 勾选能查账分馆</li>
+    <li data-step="4"><b>4</b> 查看补查名单与可算小计</li>
+    <li data-step="5"><b>5</b> 录入查回册次</li>
+  </ol>
+
+  <!-- 第 1 步：导入 -->
+  <section class="card" id="card-import">
+    <div class="card-head">
+      <h2><span class="step-no">1</span> 导入旧档小计</h2>
+      <div class="card-actions">
+        <button class="btn btn-primary" id="btn-sample" type="button">载入补查样例</button>
+        <a class="btn btn-link" href="/api/sample.csv" download>下载样例 CSV</a>
+        <a class="btn btn-link" href="/api/template.csv" download>下载 CSV 模板</a>
+      </div>
+    </div>
+    <p class="hint">CSV 需含「旧小计册次」与「所含分馆」两列；分馆之间用 <code>;</code>、<code>；</code>、<code>、</code>、<code>|</code>、<code>+/</code> 或换行分隔。支持 UTF-8 / GBK 编码，也兼容分馆宽表（1/0、√/× 标记）。</p>
+    <div class="import-row">
+      <label class="dropzone" id="dropzone" for="csv-file">
+        <input type="file" id="csv-file" accept=".csv,text/csv" hidden>
+        <span class="dz-icon">⇪</span>
+        <span class="dz-text">点击选择 CSV，或将文件拖到此处</span>
+        <span class="dz-sub">导入后将替换当前旧档，并清空已录入册次</span>
+      </label>
+      <div class="paste-box">
+        <label for="csv-paste">或直接粘贴 CSV 文本：</label>
+        <textarea id="csv-paste" rows="4" placeholder="记录编号,旧小计册次,所含分馆&#10;O1,580,东区分馆;西区分馆"></textarea>
+        <button class="btn btn-secondary" id="btn-import-paste" type="button">导入粘贴内容</button>
+      </div>
+    </div>
+    <div id="records-area" class="records-area"></div>
+  </section>
+
+  <!-- 第 2 步：分组 -->
+  <section class="card" id="card-groups">
+    <div class="card-head">
+      <h2><span class="step-no">2</span> 填写新年报各组的分馆名单</h2>
+      <span class="hint" id="group-count-hint"></span>
+    </div>
+    <div id="groups-area" class="groups-area"></div>
+    <div class="add-group-form" id="add-group-form">
+      <div class="add-row">
+        <input type="text" id="new-group-name" class="input" placeholder="新组名称，如：中心城区年度组" maxlength="40">
+        <button class="btn btn-secondary" id="btn-add-group" type="button">＋ 新增年报组</button>
+      </div>
+      <div class="picker-label">勾选该组所含分馆（可在末尾输入新馆名）：</div>
+      <div id="new-group-picker" class="chip-picker"></div>
+      <div class="add-branch-row">
+        <input type="text" id="new-branch-name" class="input input-sm" placeholder="名单中没有的分馆名，输入后加入新组" maxlength="30">
+        <button class="btn btn-ghost btn-sm" id="btn-add-branch-to-new" type="button">加入新组名单</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 第 3 步：可查账 -->
+  <section class="card" id="card-checkable">
+    <div class="card-head">
+      <h2><span class="step-no">3</span> 勾选能查账的分馆</h2>
+      <div class="card-actions">
+        <button class="btn btn-ghost btn-sm" id="btn-check-all" type="button">全选</button>
+        <button class="btn btn-ghost btn-sm" id="btn-check-none" type="button">全不选</button>
+      </div>
+    </div>
+    <p class="hint">只有勾选的分馆允许录入原账册次；系统会在这些馆中求“补查最少名单”。未勾选但数学上更省的馆会作为“理想方案”提示。</p>
+    <div id="checkable-area" class="check-grid"></div>
+  </section>
+
+  <!-- 第 4 步：分析 -->
+  <section class="card card-analysis" id="card-analysis">
+    <div class="card-head">
+      <h2><span class="step-no">4</span> 补查名单与新组小计</h2>
+      <button class="btn btn-ghost btn-sm" id="btn-refresh" type="button">重新分析</button>
+    </div>
+
+    <div id="plan-area" class="plan-area"></div>
+
+    <div class="result-summary" id="result-summary"></div>
+    <div id="group-results" class="group-results"></div>
+  </section>
+
+  <!-- 第 5 步：录入 -->
+  <section class="card" id="card-entries">
+    <div class="card-head">
+      <h2><span class="step-no">5</span> 录入查回的分馆册次</h2>
+    </div>
+    <p class="hint">录入会立即用「旧小计 + 全部已录册次」做同一套非负整数校验；若无法同时成立，<b>本次录入将被退回</b>，原数据不变。收下后自动更新补查名单与可算小计。</p>
+    <div id="entries-area" class="entries-area"></div>
+  </section>
+
+  <!-- 方法说明 -->
+  <section class="card card-method">
+    <details>
+      <summary>计算与校验方法说明（线性代数口径）</summary>
+      <div class="method-body">
+        <p>设 14 个分馆的真实册次为非负整数 <code>x₁…xₙ</code>。每条旧小计是一组分馆册次之和：<code>rⱼ·x = bⱼ</code>；每录入一个查回数，就增加单位等式 <code>eₖ·x = v</code>。</p>
+        <p>新年报组 g 的小计为 <code>q_g·x</code>（q_g 为 0/1 向量）。当且仅当 <code>q_g</code> 落在已有等式系数行的<b>有理线性张成空间</b>时，该组可仅靠旧小计与已录馆册次，用加减或有理数倍数唯一算出；页面会给出系数式，例如 <code>OLD-01 − OLD-02 + (1/2)×查回·某馆</code>。</p>
+        <p>补查最少名单：在勾选“能查账”且尚未录入的分馆中，按子集基数从小到大枚举（≤14 馆，最多 2¹⁴），用零空间签名 + 有理秩判定找到使全部新组可算的最小子集；同时给出不限勾选的理想方案作对照。</p>
+        <p>录入一致性：先做有理数高斯消元判定相容，再用带传播与分支枚举的精确约束求解判定是否存在 <code>x ∈ ℤ≥0ⁿ</code> 满足全部等式（含“三角形半值”这类有理相容但无整数解的情形）。任一不满足即退回本次录入。</p>
+      </div>
+    </details>
+  </section>
+
+  <footer class="footer">
+    <span>市图书馆年报重编工具 · Flask + 原生 JS · Docker Compose 部署</span>
+    <span>样例见 <code>samples/补查样例操作说明.md</code> 与 <code>scripts/smoke_test.sh</code></span>
+  </footer>
+</main>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
